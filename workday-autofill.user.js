@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Workday Education/Experience Autofill
 // @namespace    connor-resume-tailor
-// @version      1.17.0
+// @version      1.18.0
 // @description  Fills Workday's Education and Work Experience sections from a local config, on manual click only. No CAPTCHA/submit automation.
 // @author       connorboone01
 // @match        *://*.myworkdayjobs.com/*
@@ -979,13 +979,36 @@ async function fillTextField(el, value) {
   if (!el) return false;
   var mouseOpts = { bubbles: true, cancelable: true };
 
+  var how = [];
+
   try {
     el.dispatchEvent(new MouseEvent('mousedown', mouseOpts));
     el.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
     if (typeof el.focus === 'function') el.focus();
   } catch (_) {}
 
-  setNativeInputValue(el, value);
+  // Path 1: let the BROWSER insert the text, which is what actually fixed the
+  // role-description textarea. execCommand('insertText') on a focused field
+  // produces genuine, trusted beforeinput/input events — indistinguishable
+  // from typing or pasting — so a React-controlled component cannot ignore
+  // it. The native-setter trick in Path 2 only ever dispatches SYNTHETIC
+  // events, which is enough for some Workday fields (the plain text inputs
+  // all persisted that way) but was silently dropped by the description
+  // textarea: the text rendered, and then wasn't there at submit time.
+  // select() first so this REPLACES any existing content instead of
+  // appending to it.
+  try {
+    if (typeof el.select === 'function') el.select();
+    if (document.execCommand && document.execCommand('insertText', false, value)) how.push('execCommand');
+  } catch (_) {}
+
+  // Path 2: fall back to the native property setter only if Path 1 didn't
+  // land the value (execCommand is deprecated and may be unavailable).
+  if (el.value !== value) {
+    setNativeInputValue(el, value);
+    how.push('nativeSetter');
+  }
+
   await new Promise(function(r) { setTimeout(r, 60); });
 
   // Click away (mirrors the date-field fix) and blur, so Workday commits.
@@ -994,9 +1017,22 @@ async function fillTextField(el, value) {
     document.body.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
     if (typeof el.blur === 'function') el.blur();
   } catch (_) {}
-  await new Promise(function(r) { setTimeout(r, 80); });
+  await new Promise(function(r) { setTimeout(r, 120); });
 
-  return el.value === value;
+  var ok = (el.value === value);
+  if (!ok) {
+    // Print exactly which path was attempted and what the field actually
+    // holds — enough to tell "never accepted the text" apart from "accepted
+    // it, then Workday reset it on blur" without another guess-and-check round.
+    console.warn('[WD-Autofill] DIAGNOSTIC: text field did not hold its value', {
+      field: el.id || (el.getAttribute && el.getAttribute('data-automation-id')) || el.tagName,
+      pathsTried: how,
+      expectedLength: value.length,
+      actualLength: (el.value || '').length,
+      actualStart: (el.value || '').slice(0, 60)
+    });
+  }
+  return ok;
 }
 
 /** Find the wrapper div for a field key within a panel (used for the date sub-fields). */

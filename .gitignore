@@ -10,3 +10,6 @@ sites/
 
 .DS_Store
 Thumbs.db
+
+# Local sync helper — references a path only on Connor's machine
+.sync-from-local.py
