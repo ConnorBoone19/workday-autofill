@@ -120,6 +120,10 @@ and the comments document each one. The load-bearing ones:
   leaves Workday's internal validation state stale, so it keeps flagging the
   field as required. The fix is to click the field's own calendar icon and then
   click away, which makes Workday re-check the group.
+- **Text you set programmatically can vanish at submit time.** Same root cause:
+  the text renders, but Workday's form model never registers it, so it's gone on
+  the next re-render. Every text field is now focused, filled, and blurred like a
+  person would — and the script verifies the value actually stuck.
 
 ## License
 

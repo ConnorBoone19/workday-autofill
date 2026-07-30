@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Workday Education/Experience Autofill
 // @namespace    connor-resume-tailor
-// @version      1.16.0
+// @version      1.17.0
 // @description  Fills Workday's Education and Work Experience sections from a local config, on manual click only. No CAPTCHA/submit automation.
 // @author       connorboone01
 // @match        *://*.myworkdayjobs.com/*
@@ -950,6 +950,55 @@ function fieldInPanel(panelEl, fieldKey) {
   return wrapper.querySelector('input, textarea, button') || null;
 }
 
+/**
+ * Fill a plain text <input>/<textarea> the way a person does: real focus,
+ * set the value, then a real blur.
+ *
+ * Why the focus/blur matters. A bare setNativeInputValue() puts the text on
+ * screen but can leave Workday's own form model unaware of it, so the value
+ * silently vanishes on the next re-render or at submit time. This is the same
+ * display-vs-internal-state desync already proven on this tenant's date
+ * fields (see fillDateField), where a real click-on/click-off was what made
+ * Workday actually register the value.
+ *
+ * It bit the role-description textarea hardest for a structural reason: the
+ * description is the LAST field filled in each experience entry, so unlike
+ * jobTitle/company/location — which get incidentally blurred when the script
+ * goes on to click a dropdown or date field afterwards — nothing ever
+ * followed it to trigger a commit. All of them now blur explicitly rather
+ * than relying on that side effect.
+ *
+ * NOTE: deliberately NOT used for a multiselect typeahead's search input.
+ * Focusing an empty one of those makes Workday open its own unfiltered
+ * "browse everything" list, which broke Field of Study in v1.12.0. These are
+ * ordinary text fields with no attached dropdown, so that hazard is absent.
+ *
+ * Returns true if the value verifiably stuck on the element.
+ */
+async function fillTextField(el, value) {
+  if (!el) return false;
+  var mouseOpts = { bubbles: true, cancelable: true };
+
+  try {
+    el.dispatchEvent(new MouseEvent('mousedown', mouseOpts));
+    el.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
+    if (typeof el.focus === 'function') el.focus();
+  } catch (_) {}
+
+  setNativeInputValue(el, value);
+  await new Promise(function(r) { setTimeout(r, 60); });
+
+  // Click away (mirrors the date-field fix) and blur, so Workday commits.
+  try {
+    document.body.dispatchEvent(new MouseEvent('mousedown', mouseOpts));
+    document.body.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
+    if (typeof el.blur === 'function') el.blur();
+  } catch (_) {}
+  await new Promise(function(r) { setTimeout(r, 80); });
+
+  return el.value === value;
+}
+
 /** Find the wrapper div for a field key within a panel (used for the date sub-fields). */
 function fieldWrapperInPanel(panelEl, fieldKey) {
   if (!panelEl) return null;
@@ -1088,7 +1137,7 @@ async function fillEducationEntry(panelEl, entryData, index, logFn) {
   if (entryData.gpa) {
     var gpaField = fieldInPanel(panelEl, 'gpa');
     if (gpaField) {
-      setNativeInputValue(gpaField, entryData.gpa);
+      await fillTextField(gpaField, entryData.gpa);
     } else {
       log('No GPA field found for entry ' + index + ' (this Workday tenant may not have one) — skipped');
     }
@@ -1106,20 +1155,26 @@ async function fillExperienceEntry(panelEl, entryData, index, logFn) {
 
   if (entryData.jobTitle) {
     var jobTitleField = fieldInPanel(panelEl, 'jobTitle');
-    if (jobTitleField) setNativeInputValue(jobTitleField, entryData.jobTitle);
-    else log('Could not find: jobTitle for entry ' + index);
+    if (!jobTitleField) log('Could not find: jobTitle for entry ' + index);
+    else if (!await fillTextField(jobTitleField, entryData.jobTitle)) {
+      log('Job title for entry ' + index + ' did not stick — check it manually.');
+    }
   }
 
   if (entryData.company) {
     var companyField = fieldInPanel(panelEl, 'companyName');
-    if (companyField) setNativeInputValue(companyField, entryData.company);
-    else log('Could not find: company for entry ' + index);
+    if (!companyField) log('Could not find: company for entry ' + index);
+    else if (!await fillTextField(companyField, entryData.company)) {
+      log('Company for entry ' + index + ' did not stick — check it manually.');
+    }
   }
 
   if (entryData.location) {
     var locField = fieldInPanel(panelEl, 'location');
-    if (locField) setNativeInputValue(locField, entryData.location);
-    else log('Could not find: location for entry ' + index);
+    if (!locField) log('Could not find: location for entry ' + index);
+    else if (!await fillTextField(locField, entryData.location)) {
+      log('Location for entry ' + index + ' did not stick — check it manually.');
+    }
   }
 
   // Currently-work-here checkbox — a real .click() toggles it and fires the
@@ -1142,8 +1197,10 @@ async function fillExperienceEntry(panelEl, entryData, index, logFn) {
 
   if (entryData.description) {
     var descField = fieldInPanel(panelEl, 'roleDescription');
-    if (descField) setNativeInputValue(descField, entryData.description);
-    else log('Could not find: description for entry ' + index);
+    if (!descField) log('Could not find: description for entry ' + index);
+    else if (!await fillTextField(descField, entryData.description)) {
+      log('Role description for entry ' + index + ' did not stick — check it manually.');
+    }
   }
 }
 
