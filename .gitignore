@@ -1,0 +1,12 @@
+# Local copies containing real personal data — never commit these
+*.local.user.js
+my-*.user.js
+RESUME_DATA.local.js
+
+# Saved page snapshots used for offline debugging (contain your own form data)
+sites/
+*.htm
+*_files/
+
+.DS_Store
+Thumbs.db
